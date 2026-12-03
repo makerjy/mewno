@@ -1,0 +1,57 @@
+[
+  {
+    "id": "lavender-gray",
+    "name": "Lavender Gray",
+    "status": "candidate",
+    "palette": {
+      "background": "#F1EFF6",
+      "primary": "#CFC3F2",
+      "secondary": "#A795D5",
+      "darkTone": "#50465F"
+    }
+  },
+  {
+    "id": "mint-gray",
+    "name": "Mint Gray",
+    "status": "candidate",
+    "palette": {
+      "background": "#F0F4F3",
+      "primary": "#B4F5D7",
+      "secondary": "#79DDB8",
+      "darkTone": "#384C46"
+    }
+  },
+  {
+    "id": "sky-gray",
+    "name": "Sky Gray",
+    "status": "candidate",
+    "palette": {
+      "background": "#EFF3F8",
+      "primary": "#BDDDFA",
+      "secondary": "#8DBCE7",
+      "darkTone": "#404E60"
+    }
+  },
+  {
+    "id": "lavender-mint",
+    "name": "Lavender × Mint",
+    "status": "candidate",
+    "palette": {
+      "background": "#F3F2F6",
+      "primary": "#C7B8F2",
+      "secondary": "#A5F2D3",
+      "darkTone": "#48434F"
+    }
+  },
+  {
+    "id": "monochrome",
+    "name": "Monochrome",
+    "status": "candidate",
+    "palette": {
+      "background": "#F5F5F5",
+      "primary": "#D6D6DC",
+      "secondary": "#9898A4",
+      "darkTone": "#38383E"
+    }
+  }
+]

@@ -3,6 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { Icon, type IconName } from "./Icon";
+import { SavedAudio, Recording, capturing, type InputMode } from "./Recording";
+import { ChromeConnection, useChromeConnection } from "./ChromeConnection";
+import { appearanceStyle } from "./appearance";
+import { Mascot, Wordmark } from "./Mascot";
+import { TranscriptionFields } from "./TranscriptionFields";
 import { Result } from "./Result";
 import { Setup } from "./Setup";
 import {
@@ -15,9 +20,10 @@ import {
   type Prefs,
   type Job,
 } from "./types";
-type Page = "new" | "history" | "result" | "setup" | "models" | "settings";
+type Page = "recording" | "new" | "history" | "result" | "setup" | "models" | "settings";
 const nav: { id: Page; icon: IconName; label: string }[] = [
   { id: "new", icon: "plus", label: "새 전사" },
+  { id: "recording", icon: "mic", label: "녹음" },
   { id: "history", icon: "history", label: "내 기록" },
   { id: "models", icon: "model", label: "모델 관리" },
   { id: "settings", icon: "settings", label: "설정" },
@@ -34,11 +40,24 @@ export default function App() {
     [prefs, setPrefs] = useState(defaults),
     [snap, setSnap] = useState(initial),
     [device, setDevice] = useState<Device | null>(null);
+  const [listening, setListening] = useState("");
+  const [input, setInput] = useState<InputMode>("mic");
+  const [addingRecording, setAddingRecording] = useState(false);
+  const [hiddenSessions, setHiddenSessions] = useState<string[]>([]);
+  const connection = useChromeConnection(ready && page === "recording");
+  const [timerTarget, setTimerTarget] = useState("");
+  const sessions = snap.captures ?? [];
+  const visibleSessions = sessions.filter((s) => !hiddenSessions.includes(s.id));
+  const activeCount = sessions.filter((s) => capturing(s.phase)).length;
+  const [editing, setEditing] = useState("");
+  const [editedName, setEditedName] = useState("");
+
   const [files, setFiles] = useState<string[]>([]),
     [drag, setDrag] = useState(false),
     [toast, setToast] = useState(""),
     [selected, select] = useState(""),
     [query, setQuery] = useState(""),
+    [historyFilter, setHistoryFilter] = useState("all"),
     [submitting, setSubmitting] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
@@ -49,14 +68,19 @@ export default function App() {
   const dark = prefs.theme === "dark" || (prefs.theme === "system" && systemDark),
     records = snap.jobs;
   const rec = recommend(device, prefs.preference, snap.models);
-  const automatic =
-    snap.models.find((m) => m.id === rec && m.installed)?.id ??
-    snap.models.find((m) => m.installed)?.id ??
-    rec;
+  const installedModels = snap.models.filter((m) => m.installed);
+  const smallestInstalled = [...installedModels].sort((a, b) => a.bytes - b.bytes)[0];
+  const recommendedInstalled = recommend(device, prefs.preference, installedModels);
+  const automatic = recommendedInstalled ?? (!device ? smallestInstalled?.id : null) ?? rec;
+  const recordingAutoModel = recommendedInstalled ?? smallestInstalled?.id;
+  const recordingChoice = installedModels.some((m) => m.id === prefs.model) ? prefs.model : "auto";
+  const recordingModel = recordingChoice === "auto" ? recordingAutoModel : recordingChoice;
   const effective = prefs.model === "auto" ? automatic : prefs.model;
   const installed = snap.models.some((m) => m.id === effective && m.installed);
   const current = records.find((r) => r.id === selected);
-  const working = records.some((r) => !["failed", "completed", "cancelled"].includes(r.status));
+  const working = records.some(
+    (r) => !["failed", "completed", "cancelled", "recorded"].includes(r.status),
+  );
   const transcribed = records[0]?.status === "completed",
     file = files[0],
     uploadState = working ? "working" : file ? "ready" : transcribed ? "complete" : "idle";
@@ -100,6 +124,23 @@ export default function App() {
         const s = await invoke<Snapshot>("snapshot");
         if (live) {
           setSnap(s);
+          const clicks = await invoke<[string, string][]>("notification_clicks");
+          for (const [id, kind] of clicks ?? []) {
+            if (
+              (kind === "warn" || kind === "silence") &&
+              s.captures?.some((c) => c.id === id && capturing(c.phase))
+            ) {
+              setTimerTarget(id);
+              route("recording");
+            } else if (s.jobs.some((j) => j.id === id && j.status === "completed")) {
+              select(id);
+              route("result");
+            } else {
+              setListening(id);
+              setQuery(s.jobs.find((j) => j.id === id)?.name ?? "");
+              route("history");
+            }
+          }
           const paths = await invoke<string[]>("take_imports");
           if (live && paths.length) {
             add(paths);
@@ -155,6 +196,41 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  useEffect(() => {
+    if (page !== "new") return;
+    const paste = (event: Event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input, textarea, select, [role=textbox]"))
+      )
+        return;
+      event.preventDefault();
+      void invoke<string[]>("paste_media")
+        .then((paths) => {
+          if (paths.length) add(paths);
+          else setToast("Finder에서 음성 또는 영상 파일을 복사한 뒤 붙여넣어 주세요.");
+        })
+        .catch((error) => setToast(String(error)));
+    };
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        event.key.toLowerCase() === "v"
+      )
+        paste(event);
+    };
+    window.addEventListener("keydown", shortcut);
+    window.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("keydown", shortcut);
+      window.removeEventListener("paste", paste);
+    };
+  }, [page]);
   async function browse() {
     try {
       const paths = await invoke<string[]>("pick_media");
@@ -163,6 +239,12 @@ export default function App() {
       setToast(String(e));
     }
   }
+  const hint = [
+    prefs.field === "일반" ? "" : prefs.field === "직접 입력" ? prefs.customField : prefs.field,
+    prefs.hint,
+  ]
+    .filter(Boolean)
+    .join(", ");
   async function start() {
     if (!installed) {
       await setPage("models");
@@ -172,12 +254,6 @@ export default function App() {
     setSubmitting(true);
     try {
       const paths = [...files];
-      const hint = [
-        prefs.field === "일반" ? "" : prefs.field === "직접 입력" ? prefs.customField : prefs.field,
-        prefs.hint,
-      ]
-        .filter(Boolean)
-        .join(", ");
       const b = await invoke<{ added: number; skipped: number }>("enqueue", {
         paths,
         options: { model: effective, lang: prefs.lang, mode: prefs.mode, hint, cpu: prefs.cpu },
@@ -204,10 +280,31 @@ export default function App() {
       setToast(String(e));
     }
   }
-  function recordList(all = false) {
+  async function transcribeSaved(job: Job) {
+    if (!recordingModel) {
+      await setPage("models");
+      return;
+    }
+    try {
+      await invoke("transcribe_recording", {
+        id: job.id,
+        options: { model: recordingModel, lang: prefs.lang, mode: "wav", cpu: prefs.cpu, hint },
+      });
+      await refresh();
+      setToast("전사 대기열에 추가했어요.");
+    } catch (e) {
+      setToast(String(e));
+    }
+  }
+  function recordList(all = false, recordingsOnly = false) {
     const list = all
-      ? records.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()))
-      : records.slice(0, 3);
+      ? records.filter(
+          (r) =>
+            r.name.toLowerCase().includes(query.trim().toLowerCase()) &&
+            (historyFilter === "all" ||
+              (historyFilter === "recording" ? r.recording : r.status === historyFilter)),
+        )
+      : (recordingsOnly ? records.filter((r) => r.recording) : records).slice(0, 3);
     return (
       <div className="records">
         {list.map((r) => (
@@ -222,7 +319,64 @@ export default function App() {
                 {r.message}
               </span>
             </div>
-            {r.status === "completed" ? (
+            {r.recording && (
+              <details className="record-menu">
+                <summary aria-label={r.name + " 관리"}>•••</summary>
+                {editing === r.id ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        await invoke("rename_recording", { id: r.id, name: editedName });
+                        setEditing("");
+                        await refresh();
+                      } catch (e) {
+                        setToast(String(e));
+                      }
+                    }}
+                  >
+                    <input
+                      aria-label="새 녹음 이름"
+                      autoFocus
+                      maxLength={160}
+                      value={editedName}
+                      onChange={(e) => setEditedName(e.target.value)}
+                    />
+                    <button>저장</button>
+                  </form>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setEditing(r.id);
+                      setEditedName(r.name);
+                    }}
+                  >
+                    이름 변경
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    invoke("export_wav", { id: r.id }).catch((e) => setToast(String(e)))
+                  }
+                >
+                  WAV 내보내기
+                </button>
+                {r.reason && <small>{r.reason}</small>}
+              </details>
+            )}
+            {r.status === "recorded" ? (
+              <>
+                <button
+                  className="text-button"
+                  onClick={() => setListening(listening === r.id ? "" : r.id)}
+                >
+                  듣기
+                </button>
+                <button className="primary" onClick={() => transcribeSaved(r)}>
+                  전사하기
+                </button>
+              </>
+            ) : r.status === "completed" ? (
               <button
                 className="secondary"
                 onClick={() => {
@@ -245,23 +399,41 @@ export default function App() {
                 취소
               </button>
             )}
-            {all && ["completed", "failed", "cancelled"].includes(r.status) && (
-              <button className="text-button" onClick={() => act(r, "delete")}>
-                삭제
-              </button>
+            {r.status === "failed" &&
+              smallestInstalled &&
+              smallestInstalled.bytes < (snap.models.find((m) => m.id === r.model)?.bytes ?? 0) && (
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    invoke("retry_with_model", { id: r.id, model: smallestInstalled.id })
+                      .then(refresh)
+                      .catch((e) => setToast(String(e)))
+                  }
+                >
+                  {smallestInstalled.id}로 재시도
+                </button>
+              )}
+            {r.recording && listening === r.id && <SavedAudio id={r.id} notify={setToast} />}
+            {all && ["completed", "failed", "cancelled", "recorded"].includes(r.status) && (
+              <details className="record-menu">
+                <summary aria-label={r.name + " 더보기"}>•••</summary>
+                <button onClick={() => act(r, "delete")}>삭제</button>
+              </details>
             )}
           </div>
         ))}
         {!list.length && (
           <p className="empty">
-            {query && all ? "검색 결과가 없어요." : "아직 전사 기록이 없어요."}
+            {all && (query || historyFilter !== "all")
+              ? "조건에 맞는 기록이 없어요."
+              : "아직 전사 기록이 없어요."}
           </p>
         )}
       </div>
     );
   }
   return (
-    <div className={`app ${dark ? "dark" : ""}`}>
+    <div className={`app ${dark ? "dark" : ""}`} style={appearanceStyle(prefs.palette, dark)}>
       <aside className="sidebar">
         <a
           className="brand"
@@ -271,40 +443,16 @@ export default function App() {
             setPage("new");
           }}
         >
-          <svg
-            className="cat cat-small"
-            viewBox="0 0 184 134"
-            fill="none"
-            aria-label="음성 노트를 안고 미소 짓는 뮤노 고양이"
-            role="img"
-          >
-            <image
-              href={dark ? "/images/mewno-note-cat-dark.png" : "/images/mewno-note-cat.png"}
-              width={184}
-              height={134}
-            />
-          </svg>
-          <span style={{ flex: "1 1 0%", minWidth: 0, maxWidth: 138, lineHeight: 0 }}>
-            <img
-              src="/images/mewno-wordmark.png"
-              alt="mewno"
-              width={268}
-              height={90}
-              style={{
-                display: "block",
-                width: "100%",
-                height: "auto",
-                filter: dark ? "brightness(1.9) saturate(0.65)" : "none",
-              }}
-            />
-          </span>
+          <Wordmark />
         </a>
-        <div className="workspace-label">나만의 작은 기록 공간</div>
         <nav>
           {nav.map((n) => (
             <button
               key={n.id}
               className={`nav-item ${page === n.id || (page === "result" && n.id === "history") ? "active" : ""}`}
+              title={n.label}
+              aria-label={n.label}
+              aria-current={page === n.id ? "page" : undefined}
               onClick={() => setPage(n.id)}
             >
               <Icon name={n.icon} />
@@ -322,7 +470,7 @@ export default function App() {
           </div>
           <div className="sidebar-foot">
             <span>
-              mewno <small>v0.1.3</small>
+              mewno <small>v0.3.0</small>
             </span>
             <div className="theme-switch">
               <button
@@ -346,8 +494,6 @@ export default function App() {
       <div className="main-shell">
         <header className="topbar">
           <div>
-            <span className="breadcrumb">내 작업 공간</span>
-            <Icon name="chevron" size={13} />
             <span>
               {page === "result"
                 ? "전사 결과"
@@ -357,18 +503,33 @@ export default function App() {
             </span>
           </div>
           <div className="top-status">
+            {sessions.some((s) => capturing(s.phase)) && page !== "recording" && (
+              <button
+                className="rec-global"
+                onClick={() => {
+                  void setPage("recording");
+                }}
+              >
+                진행 중인 녹음
+              </button>
+            )}
             <span className="status-dot" />
             로컬 모드
-            <span className="top-divider" />
-            <span className="avatar">M</span>
           </div>
         </header>
-        <main className={page === "new" ? "transcription-main" : page === "result" ? "result-main" : undefined}>
+        <main
+          className={
+            page === "new" || page === "recording"
+              ? "transcription-main"
+              : page === "result"
+                ? "result-main"
+                : undefined
+          }
+        >
           {ready && page === "new" && (
             <>
               <section className="transcription-heading">
-                <h1>음성 전사 ​</h1>
-                <p>오늘은 어떤 목소리를 기록할까요?</p>
+                <h1>새 전사</h1>
               </section>
               <section
                 className={`upload-card ${working ? "is-working" : ""}`}
@@ -376,142 +537,21 @@ export default function App() {
                 aria-label="전사할 파일 업로드"
               >
                 <div className="dropzone-embrace">
-                  <svg
-                    className="upload-cat upload-cat-head"
-                    viewBox="0 0 200 160"
-                    fill="none"
-                    role="img"
-                    aria-label={
-                      working
-                        ? "목소리에 귀 기울이는 고양이"
-                        : transcribed
-                          ? "전사를 마친 고양이"
-                          : "업로드를 기다리는 고양이"
-                    }
-                  >
-                    {working ? (
-                      <g
-                        className="cat-listening"
-                        stroke="var(--sage)"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                      >
-                        <path d="M9 39v10M20 28v30M31 35v17" />
-                      </g>
-                    ) : transcribed ? (
-                      <g>
-                        <circle cx="21" cy="39" r="17" fill="var(--soft-green)" />
-                        <path
-                          d="m12 39 6 6 12-13"
-                          stroke="var(--green)"
-                          strokeWidth="4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </g>
-                    ) : (
-                      <path
-                        d="m23 38-14-11m23-3-5-16M20 53 5 51"
-                        stroke="var(--sage)"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                      />
-                    )}
-                    <path
-                      d="M47 130c-14-17-14-42 0-60l24-43c4-8 10-10 16-2l19 24 27 5 31-17c8-4 13 0 13 9l1 35c13 17 17 39 7 61Z"
-                      fill="var(--cat-fur)"
-                      stroke="var(--cat-line)"
-                      strokeWidth="4.5"
-                      strokeLinejoin="round"
-                    />
-                    <path d="m69 49 9-20 13 21Z" fill="var(--cat-ear)" />
-                    <path d="m151 57 17-12 1 23Z" fill="var(--cat-ear)" />
-                    <path d="m91 45 15 4 16 3c-1 17-14 27-32 20l-11-5Z" fill="var(--cat-patch)" />
-                    <path
-                      d="m132 55 18-1 24 18 6 14c-21 8-39-1-48-13Z"
-                      fill="var(--cat-patch)"
-                      opacity=".75"
-                    />
-                    <path
-                      d="M73 91q9-9 17 2m47 7q9-9 17 2"
-                      stroke="var(--cat-line)"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="m109 103 5 2 5-1m-5 1q-1 10-9 5m9-5q0 10 8 7"
-                      stroke="var(--cat-ear)"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                    />
-                    <ellipse cx="68" cy="105" rx="9" ry="4" fill="var(--cat-ear)" opacity=".4" />
-                    <ellipse cx="159" cy="113" rx="8" ry="4" fill="var(--cat-ear)" opacity=".4" />
-                    <path
-                      d="m40 87 17 5m-20 9 18 2m115 11 20 1m-20 9 18 5"
-                      stroke="var(--cat-line)"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
                   <button
                     className={`dropzone ${drag ? "dragging" : ""} ${file ? "has-file" : ""}`}
                     onClick={browse}
                   >
                     <span className="upload-illustration" aria-hidden="true">
-                      {file ? (
-                        <Icon name="file" size={40} />
-                      ) : (
-                        <span className="voice-wave">
-                          <i />
-                          <i />
-                          <i />
-                          <i />
-                          <i />
-                          <i />
-                          <i />
-                        </span>
-                      )}
+                      <Icon name="file" size={24} />
                     </span>
-                    <strong>
-                      {files.length
-                        ? filename(files[0]) +
-                          (files.length > 1 ? " 외 " + (files.length - 1) + "개" : "")
-                        : "음성 · 영상 파일을 여기에 놓아주세요"}
-                    </strong>
-                    <span>
-                      또는 <span className="browse">클릭하여 파일을 선택</span>하세요
+                    <span className="dropzone-copy">
+                      <strong>
+                        {files.length ? "파일 더 추가" : "전사할 파일을 여기에 놓으세요"}
+                      </strong>
+                      <span>클릭해서 선택하거나 Finder에서 복사 후 ⌘V</span>
                     </span>
-                    <span className="formats">
-                      MP3 · M4A · WAV <span>여러 파일 선택 가능</span>
-                    </span>
+                    <Mascot className="upload-mascot" />
                   </button>
-                  <svg
-                    className="upload-cat upload-cat-paws"
-                    viewBox="0 0 200 160"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M31 126c-4-12 4-23 17-23 14 0 23 10 22 21-1 9-10 9-15 5-4 5-10 5-14 1-5 3-9 1-10-4Z"
-                      fill="var(--cat-fur)"
-                      stroke="var(--cat-line)"
-                      strokeWidth="4"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="m43 124 1 5m10-6 1 5"
-                      stroke="var(--cat-line)"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M183 126c14 0 19 10 16 23-2 10-11 16-18 12"
-                      fill="var(--cat-fur)"
-                      stroke="var(--cat-line)"
-                      strokeWidth="4"
-                      strokeLinecap="round"
-                    />
-                  </svg>
                 </div>
                 {files.length > 0 && (
                   <ul className="file-list">
@@ -530,44 +570,13 @@ export default function App() {
                   </ul>
                 )}
                 <div className="upload-controls">
-                  <div className="upload-options">
-                    <label>
-                      <span>
-                        <Icon name="model" size={15} /> 전사 모델
-                      </span>
-                      <select
-                        value={prefs.model}
-                        onChange={(e) => update({ model: e.target.value })}
-                      >
-                        <option value="auto">자동 추천{effective ? " · " + effective : ""}</option>
-                        {snap.models.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            Whisper {m.id}
-                            {m.installed ? "" : " · 설치 필요"}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      <span>언어</span>
-                      <select value={prefs.lang} onChange={(e) => update({ lang: e.target.value })}>
-                        {Object.entries({
-                          auto: "자동 감지",
-                          ko: "한국어",
-                          en: "English",
-                          ja: "日本語",
-                          zh: "中文",
-                          de: "Deutsch",
-                          fr: "Français",
-                          es: "Español",
-                        }).map(([k, v]) => (
-                          <option value={k} key={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
+                  <TranscriptionFields
+                    models={snap.models}
+                    automatic={automatic}
+                    model={prefs.model}
+                    lang={prefs.lang}
+                    update={update}
+                  />
                   <div className="upload-bottom">
                     <button
                       className="primary"
@@ -601,23 +610,123 @@ export default function App() {
               </section>
             </>
           )}
+          {ready && page === "recording" && (
+            <>
+              <div className="recording-workspace">
+                <header className="recording-heading">
+                  <div>
+                    <h1>녹음</h1>
+                    {activeCount > 0 ? (
+                      <p>진행 중 {activeCount}개</p>
+                    ) : (
+                      <p>마이크 또는 Mac에서 재생되는 소리를 녹음하세요.</p>
+                    )}
+                  </div>
+                  <div className="recording-toolbar">
+                    <ChromeConnection connection={connection} notify={setToast} />
+                    {visibleSessions.length > 0 && (
+                      <button
+                        className="secondary"
+                        aria-expanded={addingRecording}
+                        onClick={() => setAddingRecording((value) => !value)}
+                      >
+                        {addingRecording ? "추가 닫기" : "＋ 녹음 추가"}
+                      </button>
+                    )}
+                  </div>
+                </header>
+                {(() => {
+                  const shared = {
+                    setMode: setInput,
+                    showTimer: false,
+                    connection,
+                    sessions,
+                    models: installedModels,
+                    automatic: recordingAutoModel,
+                    modelChoice: recordingChoice,
+                    prefs,
+                    update,
+                    metadataModel: recordingModel ?? rec ?? snap.models[0]?.id,
+                    options: {
+                      model: recordingModel,
+                      lang: prefs.lang,
+                      mode: "wav",
+                      hint,
+                      cpu: prefs.cpu,
+                    },
+                    install: () => void setPage("models"),
+                    refresh,
+                    notify: setToast,
+                    onStart: () => setAddingRecording(false),
+                  };
+                  return (
+                    <>
+                      {(!visibleSessions.length || addingRecording) && (
+                        <Recording {...shared} mode={input} />
+                      )}
+                      {visibleSessions.length > 0 && (
+                        <div className="recording-grid" data-count={visibleSessions.length}>
+                          {visibleSessions.map((session) => (
+                            <Recording
+                              {...shared}
+                              key={session.id}
+                              capture={session}
+                              showTimer={timerTarget === session.id}
+                              mode={session.mode === "mic" ? "mic" : "system"}
+                              job={records.find((job) => job.id === session.id)}
+                              openJob={(job) => {
+                                if (job.status === "completed") {
+                                  select(job.id);
+                                  void setPage("result");
+                                } else {
+                                  setListening(job.id);
+                                  setQuery("");
+                                  setHistoryFilter("all");
+                                  void setPage("history");
+                                }
+                              }}
+                              dismiss={() =>
+                                setHiddenSessions((current) => [...current, session.id])
+                              }
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+              <section className="recent-section">
+                <div className="section-heading">
+                  <h2>최근 녹음</h2>
+                </div>
+                {recordList(false, true)}
+              </section>
+            </>
+          )}
           {page === "history" && (
             <>
               <section className="simple-heading">
-                <div className="eyebrow">MY LITTLE ARCHIVE</div>
-                <h1>
-                  내 기록<span className="heading-dot">.</span>
-                </h1>
-                <p>지나간 목소리 속에서, 필요한 생각을 다시 찾아보세요.</p>
+                <h1>내 기록</h1>
               </section>
               <div className="search-box">
                 <Icon name="search" />
                 <input
+                  aria-label="파일명으로 기록 검색"
                   placeholder="파일명으로 기록 검색"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-                <span>{records.length}개의 기록</span>
+                <select
+                  aria-label="기록 필터"
+                  value={historyFilter}
+                  onChange={(e) => setHistoryFilter(e.target.value)}
+                >
+                  <option value="all">전체</option>
+                  <option value="recording">녹음</option>
+                  <option value="completed">전사 완료</option>
+                  <option value="failed">실패</option>
+                </select>
               </div>
               {recordList(true)}
             </>

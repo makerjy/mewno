@@ -14,6 +14,8 @@ pub fn err(e: impl std::fmt::Display) -> String {
 pub struct Store(pub PathBuf);
 #[derive(Serialize)]
 pub struct Job {
+    pub recording: bool,
+    pub reason: Option<String>,
     pub id: String,
     pub name: String,
     pub status: String,
@@ -50,6 +52,8 @@ impl Store {
             seq INTEGER,start INTEGER,end INTEGER,raw TEXT NOT NULL,edited TEXT NOT NULL,PRIMARY KEY(job,seq));
           CREATE TABLE IF NOT EXISTS encoding_errors(job TEXT, seq INTEGER, bytes BLOB NOT NULL, PRIMARY KEY(job,seq),FOREIGN KEY(job,seq) REFERENCES segments(job,seq) ON DELETE CASCADE);
           CREATE TABLE IF NOT EXISTS sources(job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,identity TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS recordings(job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE);
+          CREATE TABLE IF NOT EXISTS lecture_meta(job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,reason TEXT,transcribed INTEGER NOT NULL,errors INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS prefs(k TEXT PRIMARY KEY,v TEXT NOT NULL);
           UPDATE jobs SET status='failed',message='앱 종료로 중단됐어요. 다시 시도할 수 있어요.'
             WHERE status IN ('analyzing','preprocessing','loading','transcribing','cancelling');").map_err(err)?;
@@ -63,10 +67,12 @@ impl Store {
     }
     pub fn jobs(&self) -> Result<Vec<Job>> {
         let db = self.db()?;
-        let mut stmt=db.prepare("SELECT id,name,status,model,lang,duration,message,detected FROM jobs ORDER BY rowid DESC").map_err(err)?;
+        let mut stmt=db.prepare("SELECT id,name,status,model,lang,duration,message,detected,EXISTS(SELECT 1 FROM recordings WHERE job=jobs.id),(SELECT reason FROM lecture_meta WHERE job=jobs.id) FROM jobs ORDER BY rowid DESC").map_err(err)?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(Job {
+                    recording: r.get(8)?,
+                    reason: r.get(9)?,
                     id: r.get(0)?,
                     name: r.get(1)?,
                     status: r.get(2)?,

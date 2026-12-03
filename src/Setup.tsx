@@ -6,6 +6,27 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { type Device, type Snapshot, type Prefs, gb, mb, recommend } from "./types";
 const modelGuide: Record<string, { name: string; focus: string; detail: string }> = {
+  medium: {
+    name: "Medium",
+    focus: "꼼꼼한 받아쓰기",
+    detail: "전문 용어가 섞인 강의를 다시 옮길 때 써 보세요. Small보다 처리 시간이 길어요.",
+  },
+  "large-v3-turbo": {
+    name: "Large V3 Turbo",
+    focus: "긴 녹음 빠르게",
+    detail: "큰 모델의 인식 성능과 짧은 처리 시간을 함께 원할 때 적합해요.",
+  },
+  "large-v3": {
+    name: "Large V3",
+    focus: "정확도를 우선할 때",
+    detail: "중요한 인터뷰의 최종 전사에 써 보세요. 가장 많은 메모리와 저장 공간이 필요해요.",
+  },
+  "large-v3-turbo-q5_0": {
+    name: "Large V3 Turbo · 경량판",
+    focus: "작은 용량의 Turbo",
+    detail:
+      "모델을 압축해 저장 공간을 아껴요. 원래 Turbo와 일부 단어의 인식 결과가 달라질 수 있어요.",
+  },
   tiny: {
     name: "Tiny",
     focus: "속도 우선",
@@ -21,8 +42,7 @@ const modelGuide: Record<string, { name: string; focus: string; detail: string }
   small: {
     name: "Small",
     focus: "정확도 우선",
-    detail:
-      "강의나 인터뷰를 꼼꼼히 옮기고 싶을 때 좋아요. 세 모델 중 메모리를 가장 많이 쓰고 전사도 오래 걸려요.",
+    detail: "강의나 인터뷰를 꼼꼼히 옮기고 싶을 때 좋아요. Base보다 메모리와 시간이 더 필요해요.",
   },
 };
 type Props = {

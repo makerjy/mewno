@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "Mewno · 강의 탭 녹음",
+  "version": "1.1.1",
+  "description": "선택한 탭의 소리를 이 Mac의 Mewno에 연결합니다.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwm9B9p0/75rg4+RhLqZm9GYI6Ld/coQuNxaDg+DPIpjYdAGVE76CLh53GTHI0g8Y796rWtgpvelzNEhoknflhrnKqSefw7cYcnZgac8e74D/Oa1n2i+LBlJXCQ9vHN10DlTnqGrBSfZS8lOlRUsJC64uO9BjuMnV1Wz59CWuSQB2LvwDVy8YXzKlVmW3bKIKu0qja50SPY+hr3Ygr8893rlRounsuEsEtntGK3j7A4ebWvV99jl/aZOqhzxv8yUjhDRkS02/8c10T3xkVnOrVT37msH21Hkucmf12vrTsawbPtVpIGh8U7ub38/0xgfBd2Z87+DM7LgOlQCc+LpUfQIDAQAB",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "nativeMessaging",
+    "activeTab"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "이 탭을 Mewno에 연결하거나 연결 해제"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+M",
+        "mac": "Alt+Shift+M"
+      }
+    }
+  }
+}

@@ -14,3 +14,4 @@ suffix=aarch64-apple-darwin
 cp .build/engine/bin/whisper-cli "src-tauri/binaries/whisper-cli-$suffix"
 clang ${CFLAGS:-} -O2 -fobjc-arc -Wno-deprecated-declarations native/decode.m -framework AVFoundation -framework CoreMedia -framework Foundation -o "src-tauri/binaries/mewno-decode-$suffix"
 cp "$dir/LICENSE" src-tauri/notices/whisper.cpp.txt
+bash scripts/record-engine.sh

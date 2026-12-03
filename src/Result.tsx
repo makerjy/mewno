@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { RecordingPlayer, type RecordingTransport } from "./RecordingPlayer";
 import { Icon } from "./Icon";
 import { clock, type Job, type Segment } from "./types";
 type Data = { path: string | null; segments: Segment[] };
@@ -21,6 +22,7 @@ export function Result({
     [status, setStatus] = useState(""),
     [time, setTime] = useState(0),
     [playError, setPlayError] = useState(false);
+  const transport = useRef<RecordingTransport>(null);
   const audio = useRef<HTMLAudioElement>(null),
     chain = useRef(Promise.resolve()),
     pending = useRef(new Map<number, string>());
@@ -48,6 +50,24 @@ export function Result({
       live = false;
     };
   }, [job.id]);
+  async function playFrom(startMs: number) {
+    if (job.recording && transport.current) {
+      setFollowing(true);
+      await transport.current.playFrom(startMs);
+      return;
+    }
+    const player = audio.current;
+    if (!player) return;
+    try {
+      player.currentTime = startMs / 1000;
+      setTime(startMs);
+      setFollowing(true);
+      await player.play();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError"))
+        notify("구간을 재생할 수 없어요. 재생바에서 원본을 확인해 주세요.");
+    }
+  }
   function save(seq: number, text: string) {
     pending.current.set(seq, text);
     setStatus("저장 중…");
@@ -119,7 +139,9 @@ export function Result({
         <>
           <section className="result-card">
             <div className="result-player">
-              {data.path ? (
+              {data.path && job.recording ? (
+                <RecordingPlayer ref={transport} id={job.id} notify={notify} onTime={setTime} />
+              ) : data.path ? (
                 <>
                   <audio
                     ref={audio}
@@ -213,12 +235,11 @@ export function Result({
                       <button
                         className="timestamp"
                         disabled={!data.path || playError}
-                        aria-label={clock(s.start) + "로 이동"}
-                        onClick={() => {
-                          if (audio.current) audio.current.currentTime = s.start / 1000;
-                        }}
+                        aria-label={clock(s.start) + "부터 재생"}
+                        title={clock(s.start) + "부터 재생"}
+                        onClick={() => void playFrom(s.start)}
                       >
-                        {clock(s.start)}
+                        <Icon name="play" size={10} /> {clock(s.start)}
                       </button>
                       {s.encoding_warning && (
                         <small className="encoding-note">일부 글자 확인 필요</small>

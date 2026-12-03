@@ -1,4 +1,5 @@
 export type IconName =
+  | "mic"
   | "plus"
   | "history"
   | "model"
@@ -32,6 +33,12 @@ export function Icon({
   className?: string;
 }) {
   const paths: Record<IconName, React.ReactNode> = {
+    mic: (
+      <>
+        <rect x="9" y="2" width="6" height="13" rx="3" />
+        <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
+      </>
+    ),
     plus: <path d="M12 5v14M5 12h14" />,
     history: (
       <>

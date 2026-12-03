@@ -1,0 +1,9 @@
+{
+  "name": "app.mewno.tab",
+  "description": "Mewno tab audio",
+  "path": "/Applications/Mewno.app/Contents/MacOS/mewno-record",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://bbjnlnpdccakndaogcmfgkjfjgdnmlbn/"
+  ]
+}

@@ -70,6 +70,16 @@ pub struct Output {
     result: Detection,
     transcription: Vec<Line>,
 }
+pub fn preview_text(path: &Path, overlap: bool) -> Result<String> {
+    let result: Output = serde_json::from_reader(File::open(path).map_err(err)?).map_err(err)?;
+    let text: Vec<u8> = result
+        .transcription
+        .into_iter()
+        .filter(|line| !overlap || (line.offsets.from + line.offsets.to) / 2 >= 1000)
+        .flat_map(|line| line.text)
+        .collect();
+    Ok(String::from_utf8_lossy(&text).trim().to_owned())
+}
 pub trait TranscriptionBackend {
     fn recognize(&self, t: &Task, wav: &Path, prefix: &Path, lang: &str) -> Result<Output>;
 }
@@ -174,6 +184,17 @@ impl Runtime {
         let m = models::model(&t.model)?;
         models::verify(&models::path(&self.store, &m), &m, || self.check(&t.id))?;
         self.stage(&t.id, "preprocessing", "")?;
+        if t.mode == "wav" {
+            let bytes = fs::metadata(&t.source).map_err(err)?.len();
+            if fs2::available_space(w.path())
+                .is_ok_and(|free| free < bytes.saturating_add(16 * 1024 * 1024))
+            {
+                return Err(
+                    "전사 임시 파일을 저장할 공간이 부족해요. 공간을 확보한 뒤 재시도해 주세요."
+                        .into(),
+                );
+            }
+        }
         let raw = w.path().join("audio.pcm");
         let source_identity = crate::store::identity(&t.source)?;
         self.decode(t, &raw)?;
@@ -290,6 +311,10 @@ impl Runtime {
         if let Err(e) = self.process(&t) {
             db.execute("UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE 'failed' END,message=? WHERE id=?",params![e,t.id]).map_err(err)?;
         }
+        if let Ok((name,status,done,error)) = db.query_row("SELECT name,status,transcribed,errors FROM jobs JOIN lecture_meta ON jobs.id=lecture_meta.job WHERE jobs.id=?", [&t.id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?))) {
+            if done && status=="completed" { crate::notifications::send(&t.id,"done","Mewno · 전사 완료",&name,0.); }
+            if error && status=="failed" { crate::notifications::send(&t.id,"error","Mewno · 전사 실패",&name,0.); }
+        }
         Ok(true)
     }
 }
@@ -326,7 +351,10 @@ impl TranscriptionBackend for Runtime {
                 }
             }
         }
-        Err("전사 엔진 실행에 실패했어요. 작은 모델로 다시 시도해 주세요.".into())
+        Err(
+            "전사 엔진 실행에 실패했어요. 메모리를 확보하거나 작은 모델로 다시 시도해 주세요."
+                .into(),
+        )
     }
 }
 

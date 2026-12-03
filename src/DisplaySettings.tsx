@@ -1,3 +1,5 @@
+import { palettes, appearanceStyle, coatName } from "./appearance";
+import { Mascot } from "./Mascot";
 import { Icon } from "./Icon";
 import type { Prefs } from "./types";
 
@@ -38,7 +40,7 @@ export function DisplaySettings({
     <section className="display-settings settings-card">
       <h2>화면과 전사 방식</h2>
       <fieldset className="appearance">
-        <legend>화면 테마</legend>
+        <legend>화면 모드</legend>
         <div className="theme-gallery">
           {themes.map(([id, label]) => (
             <label className="appearance-choice" key={id}>
@@ -60,6 +62,29 @@ export function DisplaySettings({
             </label>
           ))}
         </div>
+      </fieldset>
+      <fieldset className="appearance palette-choices">
+        <legend>색상 테마</legend>
+        {palettes.map(({ id, name }) => (
+          <label key={id} className="palette-choice">
+            <input
+              type="radio"
+              name="palette"
+              checked={prefs.palette === id}
+              onChange={() => update({ palette: id })}
+            />
+            <span className="palette-art" style={appearanceStyle(id, prefs.theme === "dark")}>
+              <Mascot className="palette-cat" />
+              <span className="palette-swatch" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            </span>
+            <strong>{name}</strong>
+            <small>{coatName(id)}</small>
+          </label>
+        ))}
       </fieldset>
       <div className="decode-setting">
         <div>

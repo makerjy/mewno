@@ -6,12 +6,13 @@ cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target aarch64-apple
 python3 scripts/notices.py
 cp LICENSE THIRD_PARTY_NOTICES.md src-tauri/notices/
 npm run tauri -- build --bundles app
-app=src-tauri/target/release/bundle/macos/Mewno.app
+app="${CARGO_TARGET_DIR:-src-tauri/target}/release/bundle/macos/Mewno.app"
 identity="${MEWNO_SIGN_IDENTITY:--}"
 for helper in whisper-cli mewno-decode; do
     codesign --force --sign "$identity" --options runtime "$app/Contents/MacOS/$helper"
 done
-codesign --force --sign "$identity" --options runtime "$app"
+codesign --force --sign "$identity" --entitlements src-tauri/Entitlements.plist --options runtime "$app/Contents/MacOS/mewno-record"
+codesign --force --sign "$identity" --entitlements src-tauri/Entitlements.plist --options runtime "$app"
 codesign --verify --deep --strict "$app"
 mkdir -p release .build
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
